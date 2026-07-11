@@ -1,0 +1,150 @@
+version: "3.9"
+
+# ============================================================
+# Enterprise Face Recognition AI Microservice
+# Docker Compose — development + production profiles
+# ============================================================
+
+services:
+
+  # ----------------------------------------------------------
+  # Face AI Service (CPU)
+  # ----------------------------------------------------------
+  face-ai-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: face-ai-service
+    image: face-ai-service:latest
+    restart: unless-stopped
+
+    # Load environment from .env file
+    env_file:
+      - .env
+
+    # Override specific vars for containerised runtime
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - WORKERS=1
+      - INSIGHTFACE_MODEL_DIR=/app/models
+      - LOG_FORMAT=json
+
+    ports:
+      - "${PORT:-8000}:8000"
+
+    volumes:
+      # Persist model weights across container rebuilds
+      - face_models:/app/models
+
+    # Resource limits — adjust for your hardware
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4G
+        reservations:
+          cpus: "1.0"
+          memory: 1G
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+    networks:
+      - face-net
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # ----------------------------------------------------------
+  # Face AI Service (GPU) — activate with:
+  #   docker compose --profile gpu up
+  # Requires nvidia-container-toolkit installed on the host.
+  # ----------------------------------------------------------
+  face-ai-service-gpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: face-ai-service-gpu
+    image: face-ai-service:latest
+    restart: unless-stopped
+    profiles:
+      - gpu
+
+    env_file:
+      - .env
+
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - WORKERS=1
+      - INSIGHTFACE_MODEL_DIR=/app/models
+      - INSIGHTFACE_CTX_ID=0       # GPU device id
+      - LOG_FORMAT=json
+
+    ports:
+      - "8001:8000"   # Different host port to avoid conflict with CPU service
+
+    volumes:
+      - face_models:/app/models
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+    networks:
+      - face-net
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+# ----------------------------------------------------------
+# Volumes
+# ----------------------------------------------------------
+volumes:
+  face_models:
+    name: face_models
+    driver: local
+
+# ----------------------------------------------------------
+# Networks
+# ----------------------------------------------------------
+networks:
+  face-net:
+    name: face-net
+    driver: bridge
